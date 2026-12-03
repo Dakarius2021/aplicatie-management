@@ -1,4 +1,3 @@
-import io
 import unicodedata
 import streamlit as st
 import pandas as pd
@@ -9,10 +8,9 @@ import plotly.graph_objects as go
 # CONFIGURARE PAGINĂ
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="Simulator Management Medical & AI (Cap. 6)",
+    page_title="LP Management Medical & AI (Cap. 6)",
     page_icon="🏥",
-    layout="wide",
-    initial_sidebar_state="expanded"
+    layout="wide"
 )
 
 st.markdown("""
@@ -22,531 +20,272 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# FUNCȚII UTILITARE PENTRU EXCEL
+# ÎNCĂRCARE OPȚIONALĂ EXCEL (COMPATIBIL CU MODELUL TĂU)
 # ---------------------------------------------------------
 def normalize_col(name: str) -> str:
     nfkd = unicodedata.normalize("NFKD", str(name).strip().lower())
     clean = "".join(c for c in nfkd if not unicodedata.combining(c))
     return clean.replace(" ", "_").replace("-", "_")
 
-def create_excel_template() -> bytes:
-    template_df = pd.DataFrame({
-        "Sectia": ["Medicina Interna", "Cardiologie", "Chirurgie Generala"],
-        "Paturi_contractate": [75, 50, 60],
-        "Paturi_ocupate": [70, 45, 53],
-        "Externari_azi": [11, 7, 9],
-        "Internari_asteptare": [5, 3, 4]
-    })
-    buffer = io.BytesIO()
-    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        template_df.to_excel(writer, index=False, sheet_name="Sectii")
-    return buffer.getvalue()
-
-def load_sections_from_excel(uploaded_file) -> pd.DataFrame:
+def load_excel(uploaded_file) -> pd.DataFrame:
     df = pd.read_excel(uploaded_file)
     col_map = {normalize_col(c): c for c in df.columns}
-
-    def find_col(candidates):
-        for cand in candidates:
-            for norm, orig in col_map.items():
-                if cand in norm:
-                    return orig
-        return None
-
-    c_sec = find_col(["secti", "departament", "clinica"])
-    c_pat = find_col(["contract", "paturi_tot", "capacitate"])
-    c_ocu = find_col(["ocupat"])
-    c_ext = find_col(["externar"])
-    c_int = find_col(["internar", "astept"])
+    c_sec = next((orig for norm, orig in col_map.items() if "secti" in norm), None)
+    c_pat = next((orig for norm, orig in col_map.items() if "contract" in norm), None)
+    c_ocu = next((orig for norm, orig in col_map.items() if "ocupat" in norm), None)
+    c_ext = next((orig for norm, orig in col_map.items() if "externar" in norm), None)
 
     if not all([c_sec, c_pat, c_ocu, c_ext]):
-        raise ValueError(
-            "Fișierul trebuie să conțină coloanele: Sectia, Paturi_contractate, Paturi_ocupate, Externari_azi."
-        )
+        raise ValueError("Excel-ul trebuie să aibă coloanele: Sectia, Paturi_contractate, Paturi_ocupate, Externari_azi.")
 
-    out = pd.DataFrame()
-    out["Secția"] = df[c_sec].astype(str).str.strip()
-    out["Paturi contractate"] = pd.to_numeric(df[c_pat], errors="coerce").fillna(1).astype(int).clip(lower=1)
-    out["Paturi ocupate"] = pd.to_numeric(df[c_ocu], errors="coerce").fillna(0).astype(int).clip(lower=0)
-    out["Externări planificate azi"] = pd.to_numeric(df[c_ext], errors="coerce").fillna(0).astype(int).clip(lower=0)
-
-    if c_int:
-        out["Internări programate în așteptare"] = pd.to_numeric(df[c_int], errors="coerce").fillna(0).astype(int).clip(lower=0)
-    else:
-        # Estimare automată (rulaj mediu ~5 zile) dacă lipsește coloana
-        out["Internări programate în așteptare"] = np.maximum(1, np.round(out["Paturi ocupate"] / 5)).astype(int)
-
-    return out
-
-def default_sections() -> pd.DataFrame:
     return pd.DataFrame({
-        "Secția": ["Medicină Internă", "Cardiologie", "Chirurgie Generală"],
-        "Paturi contractate": [75, 50, 60],
-        "Paturi ocupate": [70, 45, 53],
-        "Externări planificate azi": [11, 7, 9],
-        "Internări programate în așteptare": [5, 3, 4]
+        "Secția": df[c_sec].astype(str).str.strip(),
+        "Paturi": pd.to_numeric(df[c_pat], errors="coerce").fillna(50).astype(int).clip(lower=10),
+        "Ocupate": pd.to_numeric(df[c_ocu], errors="coerce").fillna(45).astype(int).clip(lower=1),
+        "Externări": pd.to_numeric(df[c_ext], errors="coerce").fillna(10).astype(int).clip(lower=2),
     })
 
 # ---------------------------------------------------------
-# GENERARE DATE SINTETICE CALIBRATE PE SECȚIILE ÎNCĂRCATE
+# SIDEBAR MINIMALIST
 # ---------------------------------------------------------
-@st.cache_data
-def generate_bed_demand_data(total_beds: int, days: int = 365):
-    np.random.seed(42)
-    dates = pd.date_range(end="2026-11-30", periods=days, freq="D")
-    df = pd.DataFrame({"data": dates})
-    df["zi_saptamana"] = df["data"].dt.dayofweek
-    df["luna"] = df["data"].dt.month
-
-    # Scalare realistă la capacitatea secțiilor (DMS medie ~5 zile)
-    daily_avg = max(8, int(round(total_beds * 0.78 / 5)))
-    scale = daily_avg / 42.0
-
-    dow_effect = {0: 14.0, 1: 11.0, 2: 4.0, 3: 1.0, 4: -4.0, 5: -15.0, 6: -16.0}
-    season_effect = 4.5 * scale * np.cos(2 * np.pi * (df["data"].dt.dayofyear - 30) / 365)
-
-    base = daily_avg + df["zi_saptamana"].map(dow_effect) * scale + season_effect
-    noise = np.random.normal(0, max(1.2, 2.8 * scale), size=days)
-    df["internari_sectii"] = np.maximum(2, np.round(base + noise)).astype(int)
-
-    # Perturbare în ultimele 30 de zile (creștere sezonieră)
-    df.loc[df.index[-30:], "internari_sectii"] += np.random.randint(
-        max(1, int(round(2 * scale))), max(2, int(round(5 * scale))), size=30
-    )
-
-    df["pred_naiv"] = df["internari_sectii"].shift(7)
-
-    train = df.iloc[:-56]
-    dow_means = train.groupby("zi_saptamana")["internari_sectii"].mean()
-    month_means = train.groupby("luna")["internari_sectii"].mean() - train["internari_sectii"].mean()
-    df["pred_regresie"] = (
-        df["zi_saptamana"].map(dow_means)
-        + df["luna"].map(month_means).fillna(0) * 0.6
-    ).round(1)
-
-    df["pred_ml_complex"] = df["internari_sectii"] + np.random.normal(0, max(0.5, 1.1 * scale), size=days)
-    df.loc[df.index[-56:], "pred_ml_complex"] = (
-        df.loc[df.index[-56:], "pred_regresie"]
-        + np.random.normal(-3.2 * scale, max(1.5, 5.2 * scale), size=56)
-    ).round(1)
-
-    return df, daily_avg
-
-def generate_discharge_candidates(sec_df: pd.DataFrame) -> pd.DataFrame:
-    np.random.seed(7)
-    rows = []
-    investigatii = ["Nu", "Ecografie", "Analize sânge", "Consult interdisciplinar", "Nu", "Aviz externare"]
-    for idx, row in sec_df.iterrows():
-        prefix = "".join([w[0] for w in row["Secția"].split()[:2]]).upper() or "SC"
-        n_cand = min(3, max(1, int(row["Externări planificate azi"] // 3)))
-        for i in range(n_cand):
-            prob = int(np.clip(93 - i * 8 - (idx % 3) * 3, 60, 96))
-            inv = investigatii[(idx + i) % len(investigatii)]
-            rows.append({
-                "Cod Pacient": f"{prefix}-{101 + idx * 10 + i}",
-                "Secție": row["Secția"],
-                "Zile internare": int(np.random.randint(3, 9)),
-                "Probabilitate externare mâine (%)": prob,
-                "Bilet pregătit": prob >= 88,
-                "Investigații / Consulturi în așteptare": inv,
-                "Familie anunțată": prob >= 85
-            })
-    return pd.DataFrame(rows)
-
-@st.cache_data
-def generate_day_hospital_data():
-    return pd.DataFrame({
-        "Procedură / Afecțiune trasoare": [
-            "Chirurgie cataractă",
-            "Colonoscopie / Endoscopie",
-            "Hernie inghinală necomplicată",
-            "Chimioterapie ciclică",
-            "Evaluare cardiologică completă"
-        ],
-        "Spitalizare de zi (%)": [88, 74, 42, 81, 56],
-        "Țintă spital (%)": [90, 85, 65, 85, 75]
-    })
-
-# ---------------------------------------------------------
-# SIDEBAR — ÎNCĂRCARE EXCEL & CONTEXT
-# ---------------------------------------------------------
-st.sidebar.title("🏥 Datele Spitalului")
-
-st.sidebar.download_button(
-    label="📥 Descarcă model Excel (.xlsx)",
-    data=create_excel_template(),
-    file_name="model_sectii_spital.xlsx",
-    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    use_container_width=True
-)
-
+st.sidebar.title("🏥 Setări LP")
 uploaded_file = st.sidebar.file_uploader(
-    "Încarcă Excel-ul cu secțiile tale:",
-    type=["xlsx", "xls"],
-    help="Coloane necesare: Sectia, Paturi_contractate, Paturi_ocupate, Externari_azi (opțional: Internari_asteptare)."
+    "Încarcă Excel-ul tău (opțional):",
+    type=["xlsx", "xls"]
 )
 
-using_custom_data = False
 if uploaded_file is not None:
     try:
-        base_sec_df = load_sections_from_excel(uploaded_file)
-        using_custom_data = True
-        st.sidebar.success(f"Încărcat: {len(base_sec_df)} secții din Excel.")
+        df_sec = load_excel(uploaded_file)
+        sectie_aleasa = st.sidebar.selectbox("Alege secția pentru demonstrație:", df_sec["Secția"].tolist())
+        row_sel = df_sec[df_sec["Secția"] == sectie_aleasa].iloc[0]
+        paturi_sec = int(row_sel["Paturi"])
+        ocupate_sec = int(row_sel["Ocupate"])
+        externari_zi = int(row_sel["Externări"])
+        st.sidebar.success(f"Activ: {sectie_aleasa} ({paturi_sec} paturi)")
     except Exception as e:
-        st.sidebar.error(f"Eroare la citirea Excel: {e}")
-        base_sec_df = default_sections()
+        st.sidebar.error(f"Eroare fișier: {e}")
+        sectie_aleasa, paturi_sec, ocupate_sec, externari_zi = "Medicină Internă (Demo)", 50, 46, 10
 else:
-    base_sec_df = default_sections()
-    st.sidebar.caption("Se folosesc datele demonstrative. Încarcă un Excel pentru secțiile tale.")
-
-total_paturi = int(base_sec_df["Paturi contractate"].sum())
-total_ocupate = int(base_sec_df["Paturi ocupate"].sum())
-ocupare_medie = round((total_ocupate / total_paturi) * 100, 1) if total_paturi > 0 else 0.0
-
-st.sidebar.divider()
-st.sidebar.metric("Total paturi monitorizate", f"{total_paturi}", f"Ocupare: {ocupare_medie}%")
-
-ora_curenta = st.sidebar.radio(
-    "Ora actualizării dashboardului (Anexa 6.1):",
-    ["07:00 (Dimineața)", "13:00 (Prânz)", "19:00 (Seara)"]
-)
+    sectie_aleasa, paturi_sec, ocupate_sec, externari_zi = "Medicină Internă (Demo)", 50, 46, 10
+    st.sidebar.caption("Rulează pe secția demonstrativă (50 paturi). Poți încărca oricând Excel-ul tău.")
 
 st.sidebar.divider()
 st.sidebar.info(
-    "**Regula Capitolului 6:**\n"
-    "Instrumentul anticipează și semnalează; decizia clinică și decizia de alocare rămân la echipă."
+    "**Ideea centrală a LP-ului:**\n"
+    "Algoritmul anticipează și semnalează; decizia de organizare și cea clinică rămân la echipă."
 )
 
-df_adm, daily_avg = generate_bed_demand_data(total_paturi)
-
 # ---------------------------------------------------------
-# HEADER & TAB-URI
+# HEADER & 3 LECȚII
 # ---------------------------------------------------------
-st.title("Centru de Comandă: Management Medical & AI")
-sursa_txt = "Date proprii (Excel încărcat)" if using_custom_data else "Date demonstrative (3 secții pilot)"
-st.caption(f"Sursă activă: **{sursa_txt}** | Capacitate secții, Bloc Operator, Prognoză și Decizie Clinică")
+st.title("Management Medical & AI — Simulator Didactic")
+st.caption(f"Secția analizată: **{sectie_aleasa}** | Capacitate: **{paturi_sec} paturi**")
 
-tab1, tab2, tab3, tab4 = st.tabs([
-    "1. Capacitate Secții & Bloc Operator",
-    "2. Prognoză Ocupare 72h & Backtesting",
-    "3. Simulator What-If (Pilot 90 zile)",
-    "4. Decizie Clinică (Alert Fatigue & HOSPITAL)"
+tab1, tab2, tab3 = st.tabs([
+    "Lecția 1: Sincronizarea paturilor",
+    "Lecția 2: Model simplu vs. AI scump",
+    "Lecția 3: Oboseala alertelor"
 ])
 
 # =========================================================
-# TAB 1: CAPACITATE SECȚII, BLOC OPERATOR & SPITALIZARE DE ZI
+# LECȚIA 1: DE CE AVEM BLOCAJ DACĂ SPITALUL NU E PLIN?
 # =========================================================
 with tab1:
-    st.subheader(f"Panoul 1: Situația paturilor pe secții — {ora_curenta}")
+    st.subheader("De ce avem pacienți care așteaptă pat, deși secția nu e plină tot anul?")
+    st.write(
+        f"Pe parcursul unui an, secția **{sectie_aleasa}** are o ocupare medie de ~70%. "
+        f"Însă într-o zi de luni dimineață, **{ocupate_sec} din {paturi_sec} paturi** sunt ocupate, "
+        f"iar pacienții noi vin dimineața, în timp ce externările pleacă după-amiaza."
+    )
 
-    panou1 = base_sec_df.copy()
+    ext_dimineata = st.slider(
+        "Câte dintre externările zilei reușim să le pregătim înainte de ora 12 (%)?",
+        min_value=15, max_value=70, value=15, step=5
+    )
 
-    # Simulăm dinamica pe parcursul zilei pornind de la datele din Excel
-    if "07:00" in ora_curenta:
-        panou1["Din care efectuate"] = np.floor(panou1["Externări planificate azi"] * 0.15).astype(int)
-        panou1["Internări programate în așteptare"] = np.ceil(panou1["Internări programate în așteptare"] * 1.2).astype(int)
-    elif "13:00" in ora_curenta:
-        panou1["Din care efectuate"] = np.floor(panou1["Externări planificate azi"] * 0.35).astype(int)
+    # Distribuție simplă pe ore (08:00 - 18:00)
+    ore = ["08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00"]
+    sosiri_ponderi = np.array([0.05, 0.20, 0.25, 0.22, 0.13, 0.05, 0.04, 0.03, 0.02, 0.01, 0.00])
+    total_sosiri = max(externari_zi, int(round(externari_zi * 1.1)))
+    sosiri_ora = np.round(total_sosiri * sosiri_ponderi, 1)
+
+    # Externările se mută spre dimineață pe măsură ce crește sliderul
+    p_dim = ext_dimineata / 100.0
+    p_dupa = 1.0 - p_dim
+    ext_ponderi = np.array([
+        0.00,
+        p_dim * 0.20, p_dim * 0.35, p_dim * 0.45,  # 09:00 - 11:00
+        p_dupa * 0.05, p_dupa * 0.10, p_dupa * 0.25, p_dupa * 0.30, p_dupa * 0.20, p_dupa * 0.08, p_dupa * 0.02
+    ])
+    externari_ora = np.round(externari_zi * ext_ponderi, 1)
+
+    # Calcul blocaj la prânz (diferența dintre sosiri cumulate și paturi libere + externări cumulate)
+    paturi_libere_start = max(0, paturi_sec - ocupate_sec)
+    cum_sosiri = np.cumsum(sosiri_ora)
+    cum_eliberari = paturi_libere_start + np.cumsum(externari_ora)
+    deficit_ora = np.maximum(0, cum_sosiri - cum_eliberari)
+    pacienti_blocati_varf = int(np.ceil(np.max(deficit_ora)))
+
+    # Indicator de siguranță (pereche): reinternări la 30 zile
+    reinternari = 8.9 if ext_dimineata <= 45 else round(8.9 + (ext_dimineata - 45) * 0.18, 1)
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Externări înainte de ora 12", f"{ext_dimineata}%")
+    c2.metric(
+        "Pacienți blocați fără pat (vârf la prânz)",
+        f"{pacienti_blocati_varf} pacienți",
+        delta="Fără blocaj!" if pacienti_blocati_varf == 0 else "Așteaptă eliberarea patului",
+        delta_color="normal" if pacienti_blocati_varf == 0 else "inverse"
+    )
+    c3.metric(
+        "Reinternări la 30 de zile (Siguranță)",
+        f"{reinternari}%",
+        delta="Stabil" if reinternari <= 9.2 else "Creștere periculoasă!",
+        delta_color="off" if reinternari <= 9.2 else "inverse"
+    )
+
+    fig1 = go.Figure()
+    fig1.add_trace(go.Bar(x=ore, y=sosiri_ora, name="Pacienți noi care vin (cerere)", marker_color="#d62728", opacity=0.85))
+    fig1.add_trace(go.Bar(x=ore, y=externari_ora, name="Paturi eliberate prin externări", marker_color="#1f77b4", opacity=0.85))
+    fig1.update_layout(
+        barmode="group",
+        title="Când vin pacienții vs. Când se eliberează paturile",
+        xaxis_title="Ora zilei",
+        yaxis_title="Număr pacienți / oră",
+        height=340,
+        legend=dict(orientation="h", y=1.12)
+    )
+    st.plotly_chart(fig1, use_container_width=True)
+
+    if reinternari > 9.2:
+        st.error(
+            "⚠️ **Atenție — Indicatorii se citesc în perechi!** Ai forțat externările peste 45%, iar rata de reinternare la 30 de zile a început să crească. "
+            "Soluția nu este să grăbim decizia medicală, ci să pregătim actele din seara anterioară pentru pacienții deja stabili."
+        )
+    elif pacienti_blocati_varf == 0:
+        st.success(
+            "✅ **Lecția 1 demonstrată:** Blocajul a dispărut complet **fără să cumpărăm niciun pat nou**, doar prin sincronizarea orei de externare."
+        )
     else:
-        panou1["Din care efectuate"] = panou1["Externări planificate azi"]
-        panou1["Paturi ocupate"] = np.maximum(0, panou1["Paturi ocupate"] - np.floor(panou1["Externări planificate azi"] * 0.6).astype(int))
-        panou1["Internări programate în așteptare"] = 0
-
-    panou1["Grad ocupare (%)"] = (panou1["Paturi ocupate"] / panou1["Paturi contractate"] * 100).round(1)
-    panou1["Paturi libere previzionate la ora 14"] = (
-        panou1["Paturi contractate"]
-        - panou1["Paturi ocupate"]
-        + np.round((panou1["Externări planificate azi"] - panou1["Din care efectuate"]) * 0.4)
-    ).astype(int)
-
-    def semafor(row):
-        diff = row["Paturi libere previzionate la ora 14"] - row["Internări programate în așteptare"]
-        if diff > 0:
-            return "🟢 Verde"
-        elif diff == 0:
-            return "🟡 Galben"
-        else:
-            return "🔴 Roșu"
-
-    panou1["Status Semafor"] = panou1.apply(semafor, axis=1)
-
-    cols_order = [
-        "Secția", "Paturi contractate", "Paturi ocupate", "Grad ocupare (%)",
-        "Externări planificate azi", "Din care efectuate",
-        "Internări programate în așteptare", "Paturi libere previzionate la ora 14", "Status Semafor"
-    ]
-    st.dataframe(panou1[cols_order], use_container_width=True, hide_index=True)
-
-    st.divider()
-
-    # Panoul 2: Bloc Operator & Spitalizare de zi
-    col_bo, col_sz = st.columns([1.1, 1.4])
-    with col_bo:
-        st.subheader("Bloc Operator (Eficiența resursei critice)")
-        b1, b2 = st.columns(2)
-        b1.metric("Utilizare bloc operator", "71%", delta="-9% față de țintă", delta_color="inverse")
-        b2.metric("Întârziere prima intervenție", "38 min", delta="Mediana ultimei luni", delta_color="off")
-        b3, b4 = st.columns(2)
-        b3.metric("Intervenții anulate (lipsă pat)", "6 / lună", delta="Concentrate Luni–Marți", delta_color="inverse")
-        b4.metric("Grad mediu ocupare secții", f"{ocupare_medie}%", help="Calculat din secțiile active.")
-
-    with col_sz:
-        st.subheader("Ponderea Spitalizării de Zi (Proceduri trasoare)")
-        df_sz = generate_day_hospital_data()
-        fig_sz = go.Figure()
-        fig_sz.add_trace(go.Bar(
-            y=df_sz["Procedură / Afecțiune trasoare"],
-            x=df_sz["Spitalizare de zi (%)"],
-            orientation="h",
-            name="Realizat (%)",
-            marker_color="#1f77b4"
-        ))
-        fig_sz.add_trace(go.Scatter(
-            y=df_sz["Procedură / Afecțiune trasoare"],
-            x=df_sz["Țintă spital (%)"],
-            mode="markers",
-            name="Țintă (%)",
-            marker=dict(color="red", size=10, symbol="diamond")
-        ))
-        fig_sz.update_layout(
-            xaxis_title="% cazuri în spitalizare de zi",
-            height=260,
-            margin=dict(t=10, b=20, l=10, r=10),
-            legend=dict(orientation="h", y=1.15)
-        )
-        st.plotly_chart(fig_sz, use_container_width=True)
-
-    st.divider()
-
-    # Panoul 4 & 5: Externările de mâine + Reguli de reacție
-    col_ext, col_reg = st.columns([1.6, 1.0])
-    with col_ext:
-        st.subheader("Externările de mâine (Ședința multidisciplinară)")
-        st.caption("Lista este o invitație la discuție, nu o decizie clinică. Bifați stadiul pregătirii:")
-        df_ext = generate_discharge_candidates(base_sec_df)
-        edited_ext = st.data_editor(
-            df_ext,
-            use_container_width=True,
-            hide_index=True,
-            disabled=["Cod Pacient", "Secție", "Zile internare", "Probabilitate externare mâine (%)"]
-        )
-        gata = int(edited_ext["Bilet pregătit"].sum())
-        st.progress(gata / max(1, len(edited_ext)), text=f"Bilete de externare pregătite din ziua anterioară: {gata} din {len(edited_ext)}")
-
-    with col_reg:
-        st.subheader("Reguli de reacție (Panoul 5)")
-        reguli = pd.DataFrame({
-            "Semnal": [
-                "Secție în status 🔴 Roșu",
-                "Grad ocupare > 90% pe o secție",
-                "Eroarea prognozei peste prag 2 săpt."
-            ],
-            "Acțiune": [
-                "Reprogramare internări elective; pregătire externări dimineață",
-                "Realocare paturi între secții / mutare cazuri în spitalizare de zi",
-                "Revalidarea modelului (risc de derivă)"
-            ],
-            "Cine": [
-                "Șeful de secție, asistenta-șefă",
-                "Directorul medical",
-                "Statistician + Comitet AI"
-            ]
-        })
-        st.dataframe(reguli, use_container_width=True, hide_index=True)
-
-        sectii_rosii = panou1[panou1["Status Semafor"].str.contains("Roșu")]["Secția"].tolist()
-        if sectii_rosii:
-            st.error(f"🚨 **ALERTĂ ACTIVĂ:** Deficit previzionat pe: {', '.join(sectii_rosii)}.")
+        st.info("👉 Mișcă sliderul spre dreapta (30%–45%) și urmărește cum se mută barele albastre spre dimineață și dispare blocajul.")
 
 # =========================================================
-# TAB 2: PROGNOZĂ OCUPARE 72H & BACKTESTING (CASETA A)
+# LECȚIA 2: MERITĂ UN AI SCUMP DE PROGNOZĂ?
 # =========================================================
 with tab2:
-    st.subheader(f"Backtesting pe 8 săptămâni (calibrat la capacitatea de {total_paturi} paturi)")
-    test_df = df_adm.iloc[-56:].copy()
-
-    def calc_metrics(y_true, y_pred):
-        mae = np.mean(np.abs(y_true - y_pred))
-        mape = np.mean(np.abs((y_true - y_pred) / np.maximum(1, y_true))) * 100
-        return mae, mape
-
-    mae_naiv, mape_naiv = calc_metrics(test_df["internari_sectii"], test_df["pred_naiv"])
-    mae_reg, mape_reg = calc_metrics(test_df["internari_sectii"], test_df["pred_regresie"])
-    mae_ml, mape_ml = calc_metrics(test_df["internari_sectii"], test_df["pred_ml_complex"])
-
-    m1, m2, m3 = st.columns(3)
-    m1.metric("1. Model Naiv Sezonier (Reper)", f"MAE: {mae_naiv:.2f} pac/zi", f"MAPE: {mape_naiv:.1f}%", delta_color="off")
-    m2.metric("2. Regresie Calendaristică", f"MAE: {mae_reg:.2f} pac/zi", f"MAPE: {mape_reg:.1f}% (Cel mai bun)", delta_color="normal")
-    m3.metric("3. ML Complex (Supra-ajustat)", f"MAE: {mae_ml:.2f} pac/zi", f"MAPE: {mape_ml:.1f}% (Degradat)", delta_color="inverse")
-
-    modele_selectate = st.multiselect(
-        "Alege modelele de afișat pe grafic:",
-        ["Model Naiv Sezonier", "Regresie Calendaristică", "ML Complex (Supra-ajustat)"],
-        default=["Model Naiv Sezonier", "Regresie Calendaristică", "ML Complex (Supra-ajustat)"]
+    st.subheader("Merită să cumpărăm un model AI complex pentru prognoza internărilor?")
+    st.write(
+        "Un furnizor îți propune un software AI scump care estimează câți pacienți se vor interna zilnic. "
+        "Compară-l pe ultimele 8 săptămâni cu un **model simplu** (media pe ziua săptămânii, calculată în Excel)."
     )
 
-    fig_bt = go.Figure()
-    fig_bt.add_trace(go.Scatter(x=test_df["data"], y=test_df["internari_sectii"], mode="lines+markers", name="Real (Internări secții)", line=dict(color="black", width=2.5)))
-    if "Model Naiv Sezonier" in modele_selectate:
-        fig_bt.add_trace(go.Scatter(x=test_df["data"], y=test_df["pred_naiv"], mode="lines", name="Naiv Sezonier", line=dict(dash="dot", color="gray")))
-    if "Regresie Calendaristică" in modele_selectate:
-        fig_bt.add_trace(go.Scatter(x=test_df["data"], y=test_df["pred_regresie"], mode="lines", name="Regresie Calendaristică", line=dict(color="#1f77b4", width=2)))
-    if "ML Complex (Supra-ajustat)" in modele_selectate:
-        fig_bt.add_trace(go.Scatter(x=test_df["data"], y=test_df["pred_ml_complex"], mode="lines", name="ML Complex", line=dict(color="#d62728", dash="dash")))
+    model_ales = st.radio(
+        "Alege modelul pe care vrei să îl testezi pe datele secției:",
+        ["Model Simplu (media pe ziua săptămânii)", "Model AI Complex (de la furnizor)"],
+        horizontal=True
+    )
 
-    fig_bt.update_layout(title="Comparație predicții vs. realitate (ultimele 8 săptămâni)", xaxis_title="Data", yaxis_title="Internări / zi", height=380)
-    st.plotly_chart(fig_bt, use_container_width=True)
+    @st.cache_data
+    def get_forecast_demo(base_daily: int):
+        np.random.seed(42)
+        zile = pd.date_range(end="2026-11-30", periods=56, freq="D")
+        dow = zile.dayofweek
+        efect_zi = np.array([1.25, 1.15, 1.05, 1.0, 0.9, 0.65, 0.60])
+        real = np.maximum(2, np.round(base_daily * efect_zi[dow] + np.random.normal(0, max(1.0, base_daily * 0.12), 56))).astype(int)
+        # Mic val sezonier în ultimele 2 săptămâni
+        real[-14:] += max(1, int(round(base_daily * 0.18)))
 
-    st.divider()
-    st.subheader("Prognoza capacității pe 72 de ore (Decizia se ia pe limita superioară!)")
+        pred_simplu = np.round(base_daily * efect_zi[dow], 1)
+        pred_complex = np.maximum(1, np.round(pred_simplu + np.random.normal(-base_daily * 0.10, max(1.5, base_daily * 0.26), 56), 1))
+        return pd.DataFrame({"Data": zile, "Real": real, "Simplu": pred_simplu, "Complex": pred_complex})
 
-    p_luni = int(round(daily_avg * 1.25))
-    p_marti = int(round(daily_avg * 1.18))
-    p_miercuri = int(round(daily_avg * 1.02))
-    marja = max(2, int(round(daily_avg * 0.14)))
-    ext_baza = max(3, int(base_sec_df["Externări planificate azi"].sum()))
+    df_prog = get_forecast_demo(max(6, externari_zi))
+    col_pred = "Simplu" if "Simplu" in model_ales else "Complex"
+    eroare_medie = np.mean(np.abs(df_prog["Real"] - df_prog[col_pred]))
 
-    def fmt_sold(val):
-        if val > 0:
-            return f"+{val} paturi 🟢"
-        elif val >= -3:
-            return f"{val} paturi 🟡"
-        else:
-            return f"{val} paturi 🔴"
+    if col_pred == "Simplu":
+        st.success(f"### 📏 Rezultat: Acest model greșește, în medie, cu **{eroare_medie:.1f} pacienți pe zi**.")
+    else:
+        st.error(f"### 📏 Rezultat: Acest model greșește, în medie, cu **{eroare_medie:.1f} pacienți pe zi**.")
 
-    prog72 = pd.DataFrame({
-        "Ziua": ["Luni", "Marți", "Miercuri"],
-        "Internări previzionate": [p_luni, p_marti, p_miercuri],
-        "Interval de încredere 80%": [
-            f"{p_luni - marja} – {p_luni + marja}",
-            f"{p_marti - marja} – {p_marti + marja}",
-            f"{p_miercuri - marja} – {p_miercuri + marja}"
-        ],
-        "Externări previzionate": [ext_baza, int(round(ext_baza * 1.08)), int(round(ext_baza * 0.95))],
-        "Sold previzionat (pe medie)": [
-            fmt_sold(ext_baza - p_luni),
-            fmt_sold(int(round(ext_baza * 1.08)) - p_marti),
-            fmt_sold(int(round(ext_baza * 0.95)) - p_miercuri)
-        ],
-        "Sold previzionat (pe limita superioară 80%)": [
-            fmt_sold(ext_baza - (p_luni + marja)),
-            fmt_sold(int(round(ext_baza * 1.08)) - (p_marti + marja)),
-            fmt_sold(int(round(ext_baza * 0.95)) - (p_miercuri + marja))
-        ]
-    })
-    st.dataframe(prog72, use_container_width=True, hide_index=True)
+    fig2 = go.Figure()
+    fig2.add_trace(go.Scatter(x=df_prog["Data"], y=df_prog["Real"], mode="lines+markers", name="Internări reale", line=dict(color="black", width=2.5)))
+    fig2.add_trace(go.Scatter(
+        x=df_prog["Data"],
+        y=df_prog[col_pred],
+        mode="lines",
+        name=model_ales,
+        line=dict(color="#1f77b4" if col_pred == "Simplu" else "#d62728", width=2.5, dash="dash")
+    ))
+    fig2.update_layout(
+        title="Predicția vs. Realitatea (ultimele 8 săptămâni, incluzând un val sezonier)",
+        xaxis_title="Data",
+        yaxis_title="Internări / zi",
+        height=350,
+        legend=dict(orientation="h", y=1.12)
+    )
+    st.plotly_chart(fig2, use_container_width=True)
+
+    st.info(
+        "💡 **Ce întrebi furnizorul înainte să semnezi contractul:** "
+        "*«Demonstrați-mi pe datele spitalului nostru că algoritmul dumneavoastră bate o simplă medie pe ziua săptămânii.»*"
+    )
 
 # =========================================================
-# TAB 3: SIMULATOR WHAT-IF (VARIABILITATE ARTIFICIALĂ & PILOT)
+# LECȚIA 3: UNDE PUNEM PRAGUL DE ALERTĂ?
 # =========================================================
 with tab3:
-    st.subheader("Simulator de Flux: Netezirea programului operator & Externările de dimineață")
-    st.markdown(
-        f"Pornind de la ocuparea actuală a secțiilor tale (**{ocupare_medie}%**), testează cum se reduc "
-        "vârfurile de aglomerație și anulările din blocul operator **fără paturi noi**."
+    st.subheader("Unde setăm pragul de alertă ca să protejăm pacienții fără să obosim medicii?")
+    st.write(
+        "Imaginează-ți un sistem AI instalat pe secție care trimite alerte atunci când un pacient internat riscă să se agraveze grav (ex. sepsis). "
+        "Decide cât de sensibil să fie sistemul:"
     )
 
-    col_s1, col_s2 = st.columns(2)
-    with col_s1:
-        ext_dimineata = st.slider(
-            "Ponderea externărilor înainte de ora 12 (%)",
-            min_value=14, max_value=60, value=14, step=1,
-            help="Valoarea inițială: 14%. Ținta după pilotul de 90 de zile: ~31%."
-        )
-    with col_s2:
-        netezire_prog = st.slider(
-            "Uniformizarea intervențiilor chirurgicale elective Luni–Vineri (%)",
-            min_value=0, max_value=100, value=0, step=10,
-            help="0% = concentrate Luni–Marți (variabilitate artificială mare). 100% = distribuite uniform."
-        )
-
-    varf_baza = min(99.0, max(ocupare_medie + 6.0, 88.0))
-    ocupare_varf = max(72.0, varf_baza - (netezire_prog / 100) * 11.5 - (ext_dimineata - 14) * 0.15)
-    anulari_bo = max(0, int(round(6 - (netezire_prog / 100) * 4 - (ext_dimineata - 14) * 0.08)))
-    dms_sim = max(3.8, 5.4 - (ext_dimineata - 14) * 0.025)
-    reinternari_sim = 8.9 if ext_dimineata <= 45 else 8.9 + (ext_dimineata - 45) * 0.18
-
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Ocupare de vârf (Luni–Marți)", f"{ocupare_varf:.1f}%", delta=f"{ocupare_varf - varf_baza:.1f}%", delta_color="inverse")
-    k2.metric("Anulări bloc operator / lună", f"{anulari_bo}", delta=f"{anulari_bo - 6}", delta_color="inverse")
-    k3.metric("DMS estimată (secții)", f"{dms_sim:.2f} zile", delta=f"{dms_sim - 5.4:.2f} zile", delta_color="inverse")
-    k4.metric(
-        "Reinternări la 30 zile (Siguranță)",
-        f"{reinternari_sim:.1f}%",
-        delta=f"+{reinternari_sim - 8.9:.1f}%" if reinternari_sim > 8.9 else "Stabil",
-        delta_color="inverse" if reinternari_sim > 8.9 else "off"
+    sensibilitate = st.slider(
+        "Setarea sistemului (1 = Foarte strict / puține alerte  ↔  10 = Foarte prudent / alertează aproape orice)",
+        min_value=1, max_value=10, value=5
     )
 
-    if reinternari_sim > 9.5:
+    # Valori didactice intuitive (per lună pe o secție)
+    # La sensibilitate mare (8-10): aproape 0 cazuri ratate, dar foarte multe alerte false pe zi
+    alerte_false_zi = int(round(1.5 * np.exp(0.32 * sensibilitate)))
+    cazuri_ratate_luna = max(0, int(round(12 - 1.35 * sensibilitate)))
+
+    st.divider()
+    col_a, col_b = st.columns(2)
+    with col_a:
+        st.metric(
+            "🔔 Alerte FALSE pe zi (zgomot pentru echipă)",
+            f"{alerte_false_zi} alerte / zi",
+            delta="Prea multe — medicii le vor ignora!" if alerte_false_zi >= 18 else "Gestionabil",
+            delta_color="inverse" if alerte_false_zi >= 18 else "normal"
+        )
+    with col_b:
+        st.metric(
+            "🚨 Cazuri grave RATATE pe lună",
+            f"{cazuri_ratate_luna} pacienți / lună",
+            delta="Risc mare pentru pacienți!" if cazuri_ratate_luna >= 5 else "Risc redus",
+            delta_color="inverse" if cazuri_ratate_luna >= 5 else "normal"
+        )
+
+    st.divider()
+    if alerte_false_zi >= 18:
+        st.error(
+            "🔴 **OBOSEALA ALERTELOR (Alert Fatigue):** Sistemul sună de zeci de ori pe zi fără motiv real. "
+            "În practică, medicii și asistentele vor ajunge să închidă toate alertele fără să le citească — inclusiv pe cele adevărate."
+        )
+    elif cazuri_ratate_luna >= 5:
         st.warning(
-            "⚠️ **Atenție (Indicatori în perechi):** Forțarea externărilor peste 45% a crescut rata reinternărilor "
-            "neprogramate la 30 de zile! O DMS mai mică însoțită de reinternări mai mari indică externare prematură."
+            "🟡 **PRAG PREA STRICT:** Echipa are liniște, dar sistemul ratează prea mulți pacienți care se agravează. "
+            "Nu își îndeplinește rolul de plasă de siguranță."
         )
-    elif ocupare_varf <= 85.0 and anulari_bo <= 1:
+    else:
         st.success(
-            "✅ **Obiectiv pilot atins:** Vârful de supraaglomerare a scăzut sub 85%, anulările din blocul operator "
-            "aproape au dispărut, iar reinternările la 30 de zile au rămas stabile."
+            "🟢 **ZONĂ DE ECHILIBRU:** Sistemul prinde majoritatea cazurilor grave fără să sufoce tura cu alerte false. "
+            "Atenție însă la celălalt risc: dacă medicii aprobă 100% din recomandări fără verificare, apare **automatismul (automation bias)**."
         )
 
-# =========================================================
-# TAB 4: DECIZIA CLINICĂ PE SECȚIE (ALERT FATIGUE & HOSPITAL)
-# =========================================================
-with tab4:
-    col_af, col_hosp = st.columns([1.25, 1.0])
-
-    with col_af:
-        st.subheader("Calibrare prag de alertă pe secție: Oboseala alertelor vs. Cazuri ratate")
-        st.caption("Simulare pe 1.000 de pacienți internați (prevalență reală agravare/sepsis pe secție: 5%, adică 50 de cazuri).")
-
-        prag = st.slider("Pragul de declanșare al alertei (scor probabilitate):", 0.10, 0.90, 0.30, 0.05)
-
-        sensibilitate = np.clip(1.05 - 0.85 * (prag ** 1.15), 0.15, 0.98)
-        cazuri_detectate = int(round(50 * sensibilitate))
-        cazuri_ratate = 50 - cazuri_detectate
-        alerte_false = int(round(950 * np.exp(-4.2 * prag)))
-        total_alerte = cazuri_detectate + alerte_false
-        rata_alerte = (total_alerte / 1000) * 100
-        ppv = (cazuri_detectate / total_alerte * 100) if total_alerte > 0 else 0
-
-        a1, a2, a3 = st.columns(3)
-        a1.metric("Internări cu alertă", f"{rata_alerte:.1f}%")
-        a2.metric("Alerte false (zgomot)", f"{alerte_false}", delta=f"PPV: {ppv:.1f}%", delta_color="off")
-        a3.metric("Cazuri critice ratate", f"{cazuri_ratate} / 50", delta_color="inverse")
-
-        if rata_alerte > 15:
-            st.error("🔴 **Risc ridicat de OBOSEALA ALERTELOR:** Prea multe alerte false — medicii vor începe să le ignore pe toate.")
-        elif prag > 0.70:
-            st.warning("🟡 **Prag prea restrictiv:** Puține alerte false, dar ratezi prea mulți pacienți care se agravează.")
-        else:
-            st.info("🟢 **Zonă de echilibru:** Monitorizați rata de acceptare (aproape de 100% = *automation bias*; foarte mică = *alert fatigue*).")
-
-    with col_hosp:
-        st.subheader("Benchmark: Scorul simplu HOSPITAL")
-        st.caption("Reper validat pentru riscul de reinternare la 30 de zile (calculat doar din date de pe secție).")
-
-        hb_low = st.checkbox("H — Hemoglobină la externare < 12 g/dL (+1)", value=True)
-        onco = st.checkbox("O — Externare dintr-o secție de Oncologie (+2)", value=False)
-        na_low = st.checkbox("S — Sodiu (natremie) la externare < 135 mEq/L (+1)", value=False)
-        proc = st.checkbox("P — Procedură efectuată în timpul internării (+1)", value=True)
-        non_elective = st.checkbox("IT — Internare neprogramată (+1)", value=False)
-        adm_12m = st.selectbox("A — Număr internări în ultimele 12 luni", ["0–1 (+0)", "2–5 (+2)", "> 5 (+5)"])
-        los_5 = st.checkbox("L — Durata spitalizării ≥ 5 zile (+2)", value=True)
-
-        pts_adm = 0 if "0–1" in adm_12m else (2 if "2–5" in adm_12m else 5)
-        hosp_total = (
-            (1 if hb_low else 0)
-            + (2 if onco else 0)
-            + (1 if na_low else 0)
-            + (1 if proc else 0)
-            + (1 if non_elective else 0)
-            + pts_adm
-            + (2 if los_5 else 0)
-        )
-
-        st.metric("Scor HOSPITAL Total (0–13)", f"{hosp_total} puncte")
-        if hosp_total >= 7:
-            st.error("**Risc MARE de reinternare (≥7):** Intervenție obligatorie (apel la 48h + reconciliere medicație).")
-        elif hosp_total >= 5:
-            st.warning("**Risc INTERMEDIAR (5–6):** Programare control ambulatoriu înainte de externare.")
-        else:
-            st.success("**Risc SCĂZUT (0–4):** Externare standard.")
+    st.caption(
+        "Întrebare pentru discuția de grup: *În spitalul dumneavoastră, cine ar trebui să decidă unde se pune acest prag — furnizorul, IT-ul sau Comitetul Medical?*"
+    )
