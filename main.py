@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 # CONFIGURARE PAGINĂ
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="Evaluare Secție Cardiologie — Dashboard Manager",
+    page_title="Evaluare Secție Cardiologie — Legea 95/2006 & OMS 1384",
     page_icon="❤️",
     layout="wide"
 )
@@ -30,8 +30,20 @@ st.markdown("""
         border-radius: 6px;
         margin-bottom: 8px;
     }
-    .card-title {font-weight: 700; font-size: 0.96rem; margin-bottom: 2px; color: #1E293B;}
-    .card-sub {font-size: 0.86rem; color: #475569;}
+    .card-title {font-weight: 700; font-size: 0.96rem; margin-bottom: 3px; color: #1E293B;}
+    .card-sub {font-size: 0.85rem; color: #475569; line-height: 1.4;}
+    .badge-ok {
+        display: inline-block; background: #D1FAE5; color: #065F46;
+        font-weight: 600; font-size: 0.76rem; padding: 2px 7px; border-radius: 10px;
+    }
+    .badge-miss {
+        display: inline-block; background: #FEE2E2; color: #991B1B;
+        font-weight: 600; font-size: 0.76rem; padding: 2px 7px; border-radius: 10px;
+    }
+    .badge-law {
+        display: inline-block; background: #E2E8F0; color: #334155;
+        font-size: 0.74rem; padding: 1px 6px; border-radius: 4px; margin-top: 3px;
+    }
     .catalog-item {
         background-color: #F8FAFC;
         border: 1px solid #E2E8F0;
@@ -43,76 +55,107 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# INDICATORI SPECIFICI — SECȚIE DE CARDIOLOGIE
+# INDICATORI CARDIOLOGIE + ȚINTE CONTRACTUALE + SURSE LEGALE
 # ---------------------------------------------------------
 INDICATORS_CONFIG = {
     # 1. Activitate & Flux
     "grad_ocupare_paturi_proc": {
         "label": "Grad de ocupare paturi",
-        "unit": "%", "domain": "1. Activitate & Flux", "higher_is_better": True, "decimals": 1
+        "unit": "%", "domain": "1. Activitate & Flux", "higher_is_better": True, "decimals": 1,
+        "target": 80.0, "source": "OMS 1384/2010 (cascadat)"
     },
     "dms_zile": {
         "label": "Durata medie de spitalizare (DMS)",
-        "unit": " zile", "domain": "1. Activitate & Flux", "higher_is_better": False, "decimals": 1
+        "unit": " zile", "domain": "1. Activitate & Flux", "higher_is_better": False, "decimals": 1,
+        "target": 5.2, "source": "OMS 1384/2010 (cascadat)"
     },
     "icm_sectie": {
         "label": "Indice complexitate cazuri (ICM)",
-        "unit": "", "domain": "1. Activitate & Flux", "higher_is_better": True, "decimals": 2
+        "unit": "", "domain": "1. Activitate & Flux", "higher_is_better": True, "decimals": 2,
+        "target": 1.55, "source": "OMS 1384/2010 (cascadat)"
     },
     "spitalizare_zi_proc": {
         "label": "Ponderea spitalizării de zi (Holter, eco, evaluări)",
-        "unit": "%", "domain": "1. Activitate & Flux", "higher_is_better": True, "decimals": 1
+        "unit": "%", "domain": "1. Activitate & Flux", "higher_is_better": True, "decimals": 1,
+        "target": 30.0, "source": "OMS 1384/2010 (cascadat)"
     },
     "externari_inainte_ora_12_proc": {
         "label": "Externări efectuate înainte de ora 12",
-        "unit": "%", "domain": "1. Activitate & Flux", "higher_is_better": True, "decimals": 1
+        "unit": "%", "domain": "1. Activitate & Flux", "higher_is_better": True, "decimals": 1,
+        "target": 30.0, "source": "Management medical (flux)"
     },
-    # 2. Calitate & Siguranță Clinică (Cardiologie)
+    # 2. Calitate & Siguranță Clinică
     "door_to_balloon_stemi_min": {
         "label": "Timp Door-to-Balloon (PCI primar STEMI)",
-        "unit": " min", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": False, "decimals": 0
+        "unit": " min", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": False, "decimals": 0,
+        "target": 60, "source": "Calitate clinică Cardiologie"
     },
     "reinternari_30z_ic_proc": {
         "label": "Reinternări neprogramate la 30 zile (Insuf. Cardiacă)",
-        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": False, "decimals": 1
+        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": False, "decimals": 1,
+        "target": 11.0, "source": "Calitate clinică Cardiologie"
     },
     "mortalitate_sectie_proc": {
         "label": "Rata mortalității intraspitalicești pe secție",
-        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": False, "decimals": 1
+        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": False, "decimals": 1,
+        "target": 2.5, "source": "OMS 1384/2010 (cascadat)"
     },
     "rata_iaam_sectie_proc": {
         "label": "Rata IAAM pe secție",
-        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": False, "decimals": 1
+        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": False, "decimals": 1,
+        "target": 1.5, "source": "OMS 1384/2010 (cascadat)"
     },
     "terapie_optima_externare_gdmt_proc": {
         "label": "Terapie optimă prescrisă la externare (GDMT)",
-        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": True, "decimals": 1
+        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": True, "decimals": 1,
+        "target": 90.0, "source": "Calitate clinică Cardiologie"
+    },
+    "conformitate_protocoale_proc": {
+        "label": "Conformitate cu protocoalele operaționale",
+        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": True, "decimals": 1,
+        "target": 90.0, "source": "Legea 95/2006 (art. 4 lit. g²)"
     },
     "satisfactie_pacienti_proc": {
         "label": "Satisfacția pacienților",
-        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": True, "decimals": 1
+        "unit": "%", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": True, "decimals": 1,
+        "target": 88.0, "source": "OMS 1384/2010 (cascadat)"
     },
-    # 3. Economico-Financiar (Secție)
+    "reclamatii_fondate_nr": {
+        "label": "Reclamații / sesizări fondate pacienți",
+        "unit": "", "domain": "2. Calitate & Siguranță Clinică", "higher_is_better": False, "decimals": 0,
+        "target": 1, "source": "Legea 95/2006 (drepturi pacient)"
+    },
+    # 3. Economico-Financiar
+    "executie_buget_sectie_proc": {
+        "label": "Execuția bugetului de venituri și cheltuieli al secției",
+        "unit": "%", "domain": "3. Economico-Financiar", "higher_is_better": True, "decimals": 1,
+        "target": 95.0, "source": "Legea 95/2006 (art. 185)"
+    },
     "cost_mediu_caz_ron": {
         "label": "Cost mediu pe caz externat",
-        "unit": " RON", "domain": "3. Economico-Financiar", "higher_is_better": False, "decimals": 0
+        "unit": " RON", "domain": "3. Economico-Financiar", "higher_is_better": False, "decimals": 0,
+        "target": 4500, "source": "Contract administrare (Legea 95/2006)"
     },
     "cost_mediu_zi_ron": {
         "label": "Cost mediu pe zi de spitalizare",
-        "unit": " RON", "domain": "3. Economico-Financiar", "higher_is_better": False, "decimals": 0
+        "unit": " RON", "domain": "3. Economico-Financiar", "higher_is_better": False, "decimals": 0,
+        "target": 900, "source": "OMS 1384/2010 (cascadat)"
     },
     "cheltuieli_med_mat_sanitare_proc": {
         "label": "Cheltuieli medicamente & materiale (stenturi/catetere)",
-        "unit": "%", "domain": "3. Economico-Financiar", "higher_is_better": False, "decimals": 1
+        "unit": "%", "domain": "3. Economico-Financiar", "higher_is_better": False, "decimals": 1,
+        "target": 28.0, "source": "OMS 1384/2010 (cascadat)"
     },
-    # 4. Resurse Umane (Secție)
+    # 4. Resurse Umane
     "grad_ocupare_posturi_proc": {
         "label": "Grad ocupare posturi personal (medici + asistenți)",
-        "unit": "%", "domain": "4. Resurse Umane", "higher_is_better": True, "decimals": 1
+        "unit": "%", "domain": "4. Resurse Umane", "higher_is_better": True, "decimals": 1,
+        "target": 85.0, "source": "Contract administrare (Legea 95/2006)"
     },
     "cazuri_externate_per_medic": {
         "label": "Nr. mediu pacienți externați / medic / lună",
-        "unit": "", "domain": "4. Resurse Umane", "higher_is_better": True, "decimals": 0
+        "unit": "", "domain": "4. Resurse Umane", "higher_is_better": True, "decimals": 0,
+        "target": 40, "source": "Contract administrare (Legea 95/2006)"
     }
 }
 
@@ -120,9 +163,9 @@ DEFAULT_ACTIVE = [
     "dms_zile",
     "door_to_balloon_stemi_min",
     "reinternari_30z_ic_proc",
-    "terapie_optima_externare_gdmt_proc",
+    "conformitate_protocoale_proc",
+    "executie_buget_sectie_proc",
     "cost_mediu_caz_ron",
-    "grad_ocupare_posturi_proc",
 ]
 
 def normalize_col(name: str) -> str:
@@ -132,55 +175,83 @@ def normalize_col(name: str) -> str:
 
 def get_demo_data() -> pd.DataFrame:
     return pd.DataFrame({
-        "Luna": ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"],
-        "Grad_ocupare_paturi_proc": [76.0, 78.5, 77.0, 81.0, 83.5, 85.0],
-        "DMS_zile": [5.8, 5.6, 5.4, 5.1, 4.9, 4.7],
-        "ICM_sectie": [1.48, 1.50, 1.52, 1.55, 1.58, 1.61],
-        "Spitalizare_zi_proc": [22.0, 24.5, 26.0, 28.5, 31.0, 33.0],
-        "Externari_inainte_ora_12_proc": [16.0, 20.0, 24.0, 28.0, 32.0, 35.0],
-        "Door_to_balloon_STEMI_min": [78, 74, 69, 65, 61, 58],
-        "Reinternari_30z_IC_proc": [11.2, 11.5, 12.0, 12.6, 13.1, 13.8],
-        "Mortalitate_sectie_proc": [3.1, 2.9, 2.8, 2.6, 2.5, 2.3],
-        "Rata_IAAM_sectie_proc": [1.6, 1.5, 1.4, 1.2, 1.1, 1.0],
-        "Terapie_optima_externare_GDMT_proc": [81.0, 83.0, 85.0, 87.5, 89.0, 91.0],
-        "Satisfactie_pacienti_proc": [82.0, 83.5, 85.0, 86.5, 88.0, 89.5],
-        "Cost_mediu_caz_RON": [4250, 4320, 4410, 4520, 4610, 4690],
-        "Cost_mediu_zi_RON": [730, 770, 815, 885, 940, 995],
-        "Cheltuieli_med_mat_sanitare_proc": [26.5, 27.0, 27.8, 28.4, 29.1, 29.8],
-        "Grad_ocupare_posturi_proc": [88.0, 87.0, 85.5, 84.0, 82.5, 81.0],
-        "Cazuri_externate_per_medic": [34, 36, 37, 39, 41, 43],
+        "Luna": ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"],
+        "Grad_ocupare_paturi_proc": [76.0, 78.5, 77.0, 81.0, 83.5, 85.0, 86.5],
+        "DMS_zile": [5.8, 5.6, 5.4, 5.1, 4.9, 4.7, 5.0],
+        "ICM_sectie": [1.48, 1.50, 1.52, 1.55, 1.58, 1.61, 1.63],
+        "Spitalizare_zi_proc": [22.0, 24.5, 26.0, 28.5, 31.0, 33.0, 35.5],
+        "Externari_inainte_ora_12_proc": [16.0, 20.0, 24.0, 28.0, 32.0, 35.0, 38.0],
+        "Door_to_balloon_STEMI_min": [78, 74, 69, 65, 61, 58, 55],
+        "Reinternari_30z_IC_proc": [11.2, 11.5, 12.0, 12.6, 13.1, 13.8, 10.4],
+        "Mortalitate_sectie_proc": [3.1, 2.9, 2.8, 2.6, 2.5, 2.3, 2.1],
+        "Rata_IAAM_sectie_proc": [1.6, 1.5, 1.4, 1.2, 1.1, 1.0, 0.9],
+        "Terapie_optima_externare_GDMT_proc": [81.0, 83.0, 85.0, 87.5, 89.0, 91.0, 93.0],
+        "Conformitate_protocoale_proc": [79.0, 81.5, 84.0, 87.0, 89.5, 91.0, 93.5],
+        "Satisfactie_pacienti_proc": [82.0, 83.5, 85.0, 86.5, 88.0, 89.5, 91.5],
+        "Reclamatii_fondate_nr": [4, 3, 3, 2, 2, 1, 1],
+        "Executie_buget_sectie_proc": [88.0, 90.0, 91.5, 93.0, 94.5, 95.5, 96.5],
+        "Cost_mediu_caz_RON": [4250, 4320, 4410, 4520, 4610, 4690, 4390],
+        "Cost_mediu_zi_RON": [730, 770, 815, 885, 940, 995, 878],
+        "Cheltuieli_med_mat_sanitare_proc": [26.5, 27.0, 27.8, 28.4, 29.1, 29.8, 27.2],
+        "Grad_ocupare_posturi_proc": [88.0, 87.0, 85.5, 84.0, 82.5, 81.0, 86.0],
+        "Cazuri_externate_per_medic": [34, 36, 37, 39, 41, 43, 42],
     })
 
 def create_template_bytes() -> bytes:
     buffer = io.BytesIO()
+    tinte_rows = []
+    for k, cfg in INDICATORS_CONFIG.items():
+        tinte_rows.append({
+            "Indicator_Coloana": k,
+            "Denumire": cfg["label"],
+            "Tinta": cfg["target"],
+            "Regula": ">=" if cfg["higher_is_better"] else "<=",
+            "Sursa_Legala": cfg["source"]
+        })
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         get_demo_data().to_excel(writer, index=False, sheet_name="Date_Lunare")
+        pd.DataFrame(tinte_rows).to_excel(writer, index=False, sheet_name="Tinte_Contractuale")
     return buffer.getvalue()
 
-def load_excel(uploaded_file) -> pd.DataFrame:
+def load_excel(uploaded_file):
     xls = pd.ExcelFile(uploaded_file)
-    sheet = "Date_Lunare" if "Date_Lunare" in xls.sheet_names else xls.sheet_names[0]
-    return pd.read_excel(xls, sheet_name=sheet).dropna(how="all")
+    sheet_data = "Date_Lunare" if "Date_Lunare" in xls.sheet_names else xls.sheet_names[0]
+    df_data = pd.read_excel(xls, sheet_name=sheet_data).dropna(how="all")
+
+    custom_targets = {}
+    if "Tinte_Contractuale" in xls.sheet_names:
+        df_t = pd.read_excel(xls, sheet_name="Tinte_Contractuale").dropna(how="all")
+        t_cols = {normalize_col(c): c for c in df_t.columns}
+        c_ind = next((orig for n, orig in t_cols.items() if "indicator" in n or "coloana" in n), None)
+        c_val = next((orig for n, orig in t_cols.items() if "tinta" in n), None)
+        if c_ind and c_val:
+            for _, row in df_t.iterrows():
+                k = normalize_col(row[c_ind])
+                v = pd.to_numeric(row[c_val], errors="coerce")
+                if pd.notna(v):
+                    custom_targets[k] = float(v)
+    return df_data, custom_targets
 
 # ---------------------------------------------------------
 # SIDEBAR
 # ---------------------------------------------------------
 st.sidebar.title("❤️ Secția Cardiologie")
-st.sidebar.caption("Evaluare lunară a performanței secției (Activitate, Calitate clinică, Financiar, Resurse Umane)")
+st.sidebar.caption("Corelat cu Legea nr. 95/2006 (art. 185 & art. 4) și OMS nr. 1384/2010")
 
 st.sidebar.download_button(
     label="📥 Descarcă model Excel (.xlsx)",
     data=create_template_bytes(),
-    file_name="evaluare_sectie_cardiologie.xlsx",
+    file_name="evaluare_sectie_cardiologie_v2.xlsx",
     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     use_container_width=True
 )
 
 uploaded = st.sidebar.file_uploader("Încarcă Excel-ul secției:", type=["xlsx", "xls"])
 
+custom_targets = {}
 if uploaded is not None:
     try:
-        raw_df = load_excel(uploaded)
+        raw_df, custom_targets = load_excel(uploaded)
         sursa = "Excel încărcat"
         st.sidebar.success(f"Încărcat ({len(raw_df)} luni).")
     except Exception as e:
@@ -189,7 +260,7 @@ if uploaded is not None:
         sursa = "Date demonstrative"
 else:
     raw_df = get_demo_data()
-    sursa = "Date demonstrative (6 luni)"
+    sursa = "Date demonstrative (7 luni)"
 
 norm_map = {normalize_col(c): c for c in raw_df.columns}
 luna_col = next((orig for norm, orig in norm_map.items() if "lun" in norm or "dat" in norm), raw_df.columns[0])
@@ -200,11 +271,15 @@ for norm, orig in norm_map.items():
     if norm == luna_norm:
         continue
     if norm in INDICATORS_CONFIG:
-        available_config[norm] = INDICATORS_CONFIG[norm]
+        cfg = dict(INDICATORS_CONFIG[norm])
+        if norm in custom_targets:
+            cfg["target"] = custom_targets[norm]
+        available_config[norm] = cfg
     elif pd.to_numeric(raw_df[orig], errors="coerce").notna().sum() >= 2:
         available_config[norm] = {
             "label": str(orig).replace("_", " ").strip(),
-            "unit": "", "domain": "5. Indicatori personalizați", "higher_is_better": True, "decimals": 1
+            "unit": "", "domain": "5. Indicatori personalizați", "higher_is_better": True,
+            "decimals": 1, "target": custom_targets.get(norm, None), "source": "Indicator propriu"
         }
 
 available_keys = list(available_config.keys())
@@ -226,7 +301,7 @@ luna_start = st.sidebar.selectbox("Luna de referință:", luni, index=0)
 luna_end = st.sidebar.selectbox("Luna evaluată:", luni, index=len(luni) - 1)
 
 # ---------------------------------------------------------
-# CALCUL COMPARAȚIE
+# CALCUL COMPARAȚIE + VERIFICARE ȚINTĂ CONTRACTUALĂ
 # ---------------------------------------------------------
 row_start = df[df["_luna_str"] == luna_start].iloc[0]
 row_end = df[df["_luna_str"] == luna_end].iloc[0]
@@ -245,9 +320,17 @@ for key in st.session_state.active_indicators:
     score_pct = pct_change if cfg["higher_is_better"] else -pct_change
     status = "Stabil" if abs(diff) < 1e-6 else ("Îmbunătățit" if score_pct > 0 else "Înrăutățit")
 
+    target = cfg.get("target")
+    if target is not None:
+        target_met = (v_end >= target) if cfg["higher_is_better"] else (v_end <= target)
+    else:
+        target_met = None
+
     results.append({
         "key": key, "orig_col": orig_col, "Indicator": cfg["label"],
         "Domeniu": cfg["domain"], "Unitate": cfg["unit"], "Decimals": cfg["decimals"],
+        "Source": cfg["source"], "HigherBetter": cfg["higher_is_better"],
+        "Target": target, "TargetMet": target_met,
         "Start": v_start, "End": v_end, "Diff": diff, "PctChange": pct_change,
         "ScorePct": score_pct, "Status": status
     })
@@ -257,10 +340,19 @@ res_df = pd.DataFrame(results)
 def fmt_val(val, dec, unit):
     return f"{val:,.0f}{unit}" if dec == 0 else f"{val:.{dec}f}{unit}"
 
+def target_badge_html(r):
+    if r["Target"] is None:
+        return ""
+    sign = "≥" if r["HigherBetter"] else "≤"
+    t_str = fmt_val(r["Target"], r["Decimals"], r["Unitate"])
+    if r["TargetMet"]:
+        return f'<span class="badge-ok">🎯 Țintă atinsă ({sign} {t_str})</span>'
+    return f'<span class="badge-miss">⚠️ Sub țintă ({sign} {t_str})</span>'
+
 # ---------------------------------------------------------
 # HEADER & DASHBOARD PRINCIPAL
 # ---------------------------------------------------------
-st.title("Evaluare Activitate — Secția de Cardiologie")
+st.title("Evaluare Secție Cardiologie — Contract de Administrare")
 st.caption(
     f"Sursă: **{sursa}** | Comparație: **{luna_start}** → **{luna_end}** | "
     f"Indicatori activi: **{len(st.session_state.active_indicators)} / {len(available_keys)}**"
@@ -269,10 +361,15 @@ st.caption(
 if res_df.empty:
     st.info("👇 Apasă **➕** în lista de indicatori de mai jos pentru a-i adăuga în dashboard.")
 else:
-    k1, k2, k3 = st.columns(3)
+    with_targets = res_df[res_df["TargetMet"].notna()]
+    t_ok = int(with_targets["TargetMet"].sum())
+    t_tot = len(with_targets)
+
+    k1, k2, k3, k4 = st.columns(4)
     k1.metric("✅ Îmbunătățiți", int((res_df["Status"] == "Îmbunătățit").sum()))
     k2.metric("🔻 Înrăutățiți", int((res_df["Status"] == "Înrăutățit").sum()))
     k3.metric("➖ Stabili", int((res_df["Status"] == "Stabil").sum()))
+    k4.metric("🎯 Ținte contractuale atinse", f"{t_ok} / {t_tot}", help="Conform art. 185 Legea 95/2006 (contractul de administrare).")
 
     # Alertă automată specifică Cardiologiei: DMS ↓ + Reinternări IC ↑
     if {"dms_zile", "reinternari_30z_ic_proc"}.issubset(set(res_df["key"])):
@@ -303,8 +400,11 @@ else:
                 with c_card:
                     st.markdown(
                         f"""<div class="card-good">
-                            <div class="card-title">{r['Indicator']} <span style="font-weight:400; font-size:0.8rem; color:#059669;">({r['Domeniu']})</span></div>
-                            <div class="card-sub">{s_str} → <b>{e_str}</b>  |  <b>{sign}{d_str}</b> ({r['PctChange']:+.1f}%)</div>
+                            <div class="card-title">{r['Indicator']}</div>
+                            <div class="card-sub">
+                                {s_str} → <b>{e_str}</b>  |  <b>{sign}{d_str}</b> ({r['PctChange']:+.1f}%)<br>
+                                {target_badge_html(r)}  <span class="badge-law">{r['Source']}</span>
+                            </div>
                         </div>""", unsafe_allow_html=True
                     )
                 with c_btn:
@@ -327,8 +427,11 @@ else:
                 with c_card:
                     st.markdown(
                         f"""<div class="card-bad">
-                            <div class="card-title">{r['Indicator']} <span style="font-weight:400; font-size:0.8rem; color:#DC2626;">({r['Domeniu']})</span></div>
-                            <div class="card-sub">{s_str} → <b>{e_str}</b>  |  <b>{sign}{d_str}</b> ({r['PctChange']:+.1f}%)</div>
+                            <div class="card-title">{r['Indicator']}</div>
+                            <div class="card-sub">
+                                {s_str} → <b>{e_str}</b>  |  <b>{sign}{d_str}</b> ({r['PctChange']:+.1f}%)<br>
+                                {target_badge_html(r)}  <span class="badge-law">{r['Source']}</span>
+                            </div>
                         </div>""", unsafe_allow_html=True
                     )
                 with c_btn:
@@ -355,26 +458,33 @@ else:
         st.plotly_chart(fig_div, use_container_width=True)
 
     with col_g2:
-        st.subheader("Evoluția lună de lună")
+        st.subheader("Evoluția lună de lună (cu ținta contractuală)")
         ind_ales = st.selectbox("Alege indicatorul:", res_df["Indicator"].tolist())
         sel_row = res_df[res_df["Indicator"] == ind_ales].iloc[0]
         col_data = sel_row["orig_col"]
         line_color = "#10B981" if sel_row["Status"] == "Îmbunătățit" else ("#EF4444" if sel_row["Status"] == "Înrăutățit" else "#475569")
 
-        fig_trend = go.Figure(go.Scatter(
+        fig_trend = go.Figure()
+        fig_trend.add_trace(go.Scatter(
             x=df["_luna_str"], y=pd.to_numeric(df[col_data], errors="coerce"),
-            mode="lines+markers+text",
+            mode="lines+markers+text", name="Realizat",
             text=pd.to_numeric(df[col_data], errors="coerce").round(sel_row["Decimals"]).astype(str),
             textposition="top center", line=dict(color=line_color, width=3), marker=dict(size=8)
         ))
+        if sel_row["Target"] is not None:
+            fig_trend.add_hline(
+                y=sel_row["Target"], line_dash="dash", line_color="#1E3A5F",
+                annotation_text=f"Țintă contractuală: {fmt_val(sel_row['Target'], sel_row['Decimals'], sel_row['Unitate'])}",
+                annotation_position="bottom right"
+            )
         fig_trend.update_layout(
             xaxis_title="Luna", yaxis_title=sel_row["Unitate"].strip() or "Valoare",
-            height=300, margin=dict(t=25, b=30)
+            height=300, margin=dict(t=25, b=30), showlegend=False
         )
         st.plotly_chart(fig_trend, use_container_width=True)
 
 # ---------------------------------------------------------
-# CATALOGUL COMPLET — SECȚIA CARDIOLOGIE (+ / -)
+# CATALOGUL COMPLET — GRUPAT PE DOMENII (+ / -)
 # ---------------------------------------------------------
 st.divider()
 h1, h2, h3 = st.columns([5, 1.3, 1.3])
@@ -406,7 +516,10 @@ for dom in domenii_ordine:
                 st.markdown(
                     f"""<div class="catalog-item">
                         <div class="card-title">{cfg['label']}</div>
-                        <div class="card-sub">{badge}  •  <span style="font-size:0.78rem; color:#64748B;">{sens_txt}</span></div>
+                        <div class="card-sub">
+                            {badge}  •  <span style="font-size:0.78rem; color:#64748B;">{sens_txt}</span><br>
+                            <span class="badge-law">{cfg['source']}</span>
+                        </div>
                     </div>""", unsafe_allow_html=True
                 )
             with c_act:
